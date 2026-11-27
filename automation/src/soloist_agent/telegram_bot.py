@@ -289,6 +289,8 @@ class SoloistBot:
         chat_id = int(message.get("chat", {}).get("id", 0))
         user_id = int(message.get("from", {}).get("id", 0))
         text = str(message.get("text") or "").strip()
+        if not text:
+            return
         command = text.split(maxsplit=1)[0].split("@", 1)[0].lower()
 
         if command in {"/start", "/whoami"}:
