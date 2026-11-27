@@ -156,7 +156,7 @@ class TelegramAPI:
             if not refreshed:
                 raise TelegramAPIError(f"Product photo composition failed: {exc}") from exc
             files = await self._composite_media(refreshed)
-        return self._upload_composite(chat_id, draft, files)
+        return await self._upload_composite(chat_id, draft, files)
 
     async def _composite_media(self, media: list[str]) -> list[tuple[str, str, str, bytes]]:
         if not self.product_background_path.is_file():
