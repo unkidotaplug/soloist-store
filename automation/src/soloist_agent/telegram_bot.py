@@ -7,6 +7,7 @@ import sys
 import uuid
 from contextlib import suppress
 from html import escape
+from pathlib import Path
 from typing import Any
 
 from .config import Settings
@@ -14,6 +15,7 @@ from .database import Database
 from .http import HttpError, request
 from .models import Draft
 from .pipeline import ProductPipeline, ScanResult
+from .product_composite import ProductCompositeError, compose_product_photo
 from .sources.taobao_browser import TaobaoBrowserSource
 from .sources.telegram_channel import parse_channel_html
 
@@ -23,8 +25,9 @@ class TelegramAPIError(RuntimeError):
 
 
 class TelegramAPI:
-    def __init__(self, token: str) -> None:
+    def __init__(self, token: str, product_background_path: Path | None = None) -> None:
         self.base_url = f"https://api.telegram.org/bot{token}"
+        self.product_background_path = product_background_path or Path(__file__).resolve().parents[2] / "assets" / "soloist-background.jpg"
 
     async def call(self, method: str, payload: dict[str, Any] | None = None) -> Any:
         body = payload or {}
@@ -147,18 +150,52 @@ class TelegramAPI:
             await self.send_message(chat_id, draft.post_html)
             return []
         try:
-            result = await self._send_media_references(chat_id, draft, media)
-            return self._file_ids(result)
-        except (TelegramAPIError, HttpError):
+            files = await self._composite_media(media)
+        except (HttpError, TelegramAPIError, ProductCompositeError) as exc:
             refreshed = await self._refresh_media(draft)
-            if refreshed:
-                media = refreshed
-            try:
-                result = await self._send_media_references(chat_id, draft, media)
-                return self._file_ids(result)
-            except (TelegramAPIError, HttpError):
-                result = await self._upload_media(chat_id, draft, media)
-                return self._file_ids(result)
+            if not refreshed:
+                raise TelegramAPIError(f"Product photo composition failed: {exc}") from exc
+            files = await self._composite_media(refreshed)
+        return self._upload_composite(chat_id, draft, files)
+
+    async def _composite_media(self, media: list[str]) -> list[tuple[str, str, str, bytes]]:
+        if not self.product_background_path.is_file():
+            raise ProductCompositeError(f"Background not found: {self.product_background_path}")
+        files = []
+        for index, reference in enumerate(media[:10]):
+            if reference.startswith(("http://", "https://")):
+                response = await request(reference, timeout=45)
+                source_bytes = response.body
+            else:
+                file_info = await self.call("getFile", {"file_id": reference})
+                file_path = str(file_info.get("file_path") or "")
+                if not file_path:
+                    raise TelegramAPIError("Telegram did not return a photo path")
+                response = await request(f"{self.base_url.rsplit('/bot', 1)[0]}/file/bot{self.base_url.rsplit('/bot', 1)[1]}/{file_path}", timeout=45)
+                source_bytes = response.body
+            composite = await asyncio.to_thread(compose_product_photo, source_bytes, self.product_background_path)
+            files.append((f"photo{index}", f"photo{index}.jpg", "image/jpeg", composite))
+        if not files:
+            raise TelegramAPIError("No product photos to compose")
+        return files
+
+    async def _upload_composite(self, chat_id: int, draft: Draft, files: list[tuple[str, str, str, bytes]]) -> list[str]:
+        if len(files) == 1:
+            field = files[0][0]
+            result = await self.call_multipart(
+                "sendPhoto",
+                {"chat_id": chat_id, "photo": f"attach://{field}", "caption": draft.post_html, "parse_mode": "HTML"},
+                files,
+            )
+        else:
+            album = []
+            for index, (field, _, _, _) in enumerate(files):
+                item = {"type": "photo", "media": f"attach://{field}"}
+                if index == 0:
+                    item.update({"caption": draft.post_html, "parse_mode": "HTML"})
+                album.append(item)
+            result = await self.call_multipart("sendMediaGroup", {"chat_id": chat_id, "media": album}, files)
+        return self._file_ids(result)
 
     async def _upload_media(self, chat_id: int, draft: Draft, media: list[str]) -> Any:
         files: list[tuple[str, str, str, bytes]] = []
@@ -209,7 +246,7 @@ class SoloistBot:
         self.taobao_login_task: asyncio.Task[None] | None = None
 
     async def run(self) -> None:
-        api = TelegramAPI(self.settings.telegram_bot_token)
+        api = TelegramAPI(self.settings.telegram_bot_token, self.settings.product_background_path)
         scheduler = asyncio.create_task(self._scheduler(api))
         try:
             await self._poll(api)

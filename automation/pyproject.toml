@@ -7,7 +7,7 @@ name = "soloist-product-agent"
 version = "0.1.0"
 description = "Product discovery, pricing and Telegram draft delivery for SOLOIST"
 requires-python = ">=3.11"
-dependencies = ["Pillow>=12,<13", "playwright>=1.60,<2"]
+dependencies = ["Pillow>=12,<13", "playwright>=1.60,<2", "rembg[cpu]>=2.0.67,<3"]
 
 [project.scripts]
 soloist-agent = "soloist_agent.cli:main"

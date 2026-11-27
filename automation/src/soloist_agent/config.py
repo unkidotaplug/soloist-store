@@ -101,6 +101,7 @@ class Settings:
     max_new_drafts_per_scan: int = 50
     source_page_limit: int = 100
     request_timeout_seconds: int = 30
+    product_background_path: Path = Path("assets/soloist-background.jpg")
 
     yuan_rate: Decimal = Decimal("13")
     procurement_multiplier: Decimal = Decimal("1.15")
@@ -174,6 +175,11 @@ class Settings:
             taobao_browser_profile = data_dir / "taobao-profile"
         taobao_browser_profile = taobao_browser_profile.resolve()
 
+        background_raw = Path(os.getenv("PRODUCT_BACKGROUND_PATH", "assets/soloist-background.jpg")).expanduser()
+        if not background_raw.is_absolute():
+            background_raw = project_dir / background_raw
+        product_background_path = background_raw.resolve()
+
         keywords = _csv("SEARCH_KEYWORDS") or DEFAULT_KEYWORDS.copy()
         keywords_file = Path(os.getenv("SEARCH_KEYWORDS_FILE", "config/keywords.txt")).expanduser()
         if not keywords_file.is_absolute():
@@ -216,6 +222,7 @@ class Settings:
             max_new_drafts_per_scan=_int("MAX_NEW_DRAFTS_PER_SCAN", 50),
             source_page_limit=_int("SOURCE_PAGE_LIMIT", 100),
             request_timeout_seconds=_int("REQUEST_TIMEOUT_SECONDS", 30),
+            product_background_path=product_background_path,
             yuan_rate=_decimal("YUAN_RATE", "13"),
             procurement_multiplier=_decimal("PROCUREMENT_MULTIPLIER", "1.15"),
             competitor_cheaper_rub=_int("COMPETITOR_CHEAPER_RUB", 500),
