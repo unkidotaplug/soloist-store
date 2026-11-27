@@ -13,12 +13,14 @@ class ProductCompositeError(RuntimeError):
 def compose_product_photo(source_bytes: bytes, background_path: Path) -> bytes:
     """Remove the source photo background and place the product on store artwork."""
     try:
-        from rembg import remove
+        from rembg import new_session, remove
     except ImportError as exc:  # pragma: no cover - dependency is installed in production
         raise ProductCompositeError("rembg is not installed") from exc
 
     try:
-        cutout_bytes = remove(source_bytes, alpha_matting=True, alpha_matting_foreground_threshold=240,
+        session = new_session("u2netp")
+        cutout_bytes = remove(source_bytes, session=session, alpha_matting=True,
+                              alpha_matting_foreground_threshold=240,
                               alpha_matting_background_threshold=10, alpha_matting_erode_size=10)
         product = Image.open(io.BytesIO(cutout_bytes)).convert("RGBA")
         background = Image.open(background_path).convert("RGB")
