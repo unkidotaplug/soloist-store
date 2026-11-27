@@ -27,6 +27,9 @@ def build_parser() -> argparse.ArgumentParser:
     taobao_scan.add_argument("--deliver", action="store_true", help="send new drafts to Telegram")
     preview = subparsers.add_parser("preview", help="print one draft")
     preview.add_argument("draft_id", type=int)
+    send_rich = subparsers.add_parser("send-rich", help="send an existing draft in Telegram rich format")
+    send_rich.add_argument("draft_id", type=int)
+    send_rich.add_argument("chat_id", type=int)
     price = subparsers.add_parser("price", help="test the pricing formula")
     price.add_argument("amount", type=Decimal, help="source price: CNY for marketplace, RUB for telegram")
     price.add_argument("category", help="tshirt, sweater, jeans, shoes, super_heavy_shoes…")
@@ -129,6 +132,17 @@ def main() -> None:
                 raise SystemExit("Draft not found")
             print(draft.post_html)
             print("\nMEDIA\n" + "\n".join(draft.media))
+            return
+        if args.command == "send-rich":
+            if not settings.telegram_bot_token:
+                raise SystemExit("TELEGRAM_BOT_TOKEN is required")
+            draft = database.get_draft(args.draft_id)
+            if not draft:
+                raise SystemExit("Draft not found")
+            file_ids = asyncio.run(
+                TelegramAPI(settings.telegram_bot_token).send_existing_rich_draft(args.chat_id, draft)
+            )
+            print(json.dumps({"sent": True, "rich_photo_count": len(file_ids)}, ensure_ascii=False))
             return
         if args.command == "price":
             candidate = ProductCandidate(

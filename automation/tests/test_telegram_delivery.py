@@ -1,5 +1,6 @@
 import unittest
 
+from soloist_agent.product_composite import ProductCompositeError
 from soloist_agent.models import Draft, PriceResult
 from soloist_agent.telegram_bot import TelegramAPI, TelegramAPIError
 
@@ -8,10 +9,27 @@ class RecordingTelegramAPI(TelegramAPI):
     def __init__(self) -> None:
         super().__init__("test-token")
         self.calls: list[tuple[str, dict]] = []
+        self.multipart_calls: list[tuple[str, dict, list]] = []
 
     async def call(self, method: str, payload: dict | None = None):
         self.calls.append((method, payload or {}))
         return {"message_id": 1}
+
+    async def call_multipart(self, method: str, fields: dict, files: list):
+        self.multipart_calls.append((method, fields, files))
+        return {
+            "message_id": 1,
+            "rich_message": {
+                "blocks": [
+                    {"type": "collage", "blocks": [
+                        {"type": "photo", "photo": [{"file_id": "small"}, {"file_id": "permanent-file-id"}]}
+                    ]}
+                ]
+            },
+        }
+
+    async def _composite_media(self, media: list[str]) -> list[tuple[str, str, str, bytes]]:
+        return [(f"photo{index}", f"photo{index}.jpg", "image/jpeg", b"composite") for index, _ in enumerate(media)]
 
 
 class RefreshingTelegramAPI(RecordingTelegramAPI):
@@ -19,30 +37,22 @@ class RefreshingTelegramAPI(RecordingTelegramAPI):
         super().__init__()
         self.refreshed = False
 
-    async def call(self, method: str, payload: dict | None = None):
-        body = payload or {}
-        self.calls.append((method, body))
-        if not self.refreshed:
-            raise TelegramAPIError("failed to get HTTP URL content")
-        return [
-            {"photo": [{"file_id": "small"}, {"file_id": "permanent-file-id"}]}
-        ]
-
     async def _refresh_media(self, draft: Draft) -> list[str]:
         self.refreshed = True
         return ["https://fresh.example/one.jpg", "https://fresh.example/two.jpg"]
 
+    async def _composite_media(self, media: list[str]) -> list[tuple[str, str, str, bytes]]:
+        if not self.refreshed:
+            raise ProductCompositeError("expired source photo")
+        return [(f"photo{index}", f"photo{index}.jpg", "image/jpeg", b"composite") for index, _ in enumerate(media)]
+
 
 class BrokenTelegramAPI(RecordingTelegramAPI):
-    async def call(self, method: str, payload: dict | None = None):
-        self.calls.append((method, payload or {}))
-        raise TelegramAPIError("broken media")
-
     async def _refresh_media(self, draft: Draft) -> list[str]:
         return []
 
-    async def _upload_media(self, chat_id: int, draft: Draft, media: list[str]):
-        raise TelegramAPIError("upload failed")
+    async def _composite_media(self, media: list[str]):
+        raise ProductCompositeError("broken media")
 
 
 class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
@@ -54,14 +64,22 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
             external_id="ikarushop:4993",
             source_url="https://t.me/ikarushop/4993",
             title="Худи PALY HOLLYWOOD",
-            post_html="<b>Худи PALY HOLLYWOOD</b>",
+            post_html=(
+                "<b>Худи PALY HOLLYWOOD</b>\n\nРазмеры: S-XXL\n\n"
+                "Цена: <b>4490₽</b> <s>8990₽</s>\n\n"
+                "<blockquote>Условия и подробности.</blockquote>\n\n"
+                "<b>По заказу писать MANAGER</b>"
+            ),
             media=["https://cdn.example/photo.jpg"],
             price=PriceResult(4490, 8990, 50, 0, 0, 4400, 4400),
         )
 
         await api.send_draft(123, draft)
 
-        self.assertEqual([method for method, _ in api.calls], ["sendPhoto"])
+        self.assertEqual([method for method, _, _ in api.multipart_calls], ["sendRichMessage"])
+        rich_message = api.multipart_calls[0][1]["rich_message"]
+        self.assertIn("<h1>Худи PALY HOLLYWOOD</h1>", rich_message["html"])
+        self.assertIn("<details>", rich_message["html"])
         self.assertNotIn("Черновик", str(api.calls))
         self.assertNotIn("#42", str(api.calls))
 
@@ -81,8 +99,8 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
         file_ids = await api.send_draft(123, draft)
 
         self.assertEqual(file_ids, ["permanent-file-id"])
-        self.assertEqual(api.calls[-1][0], "sendMediaGroup")
-        self.assertNotIn("Фото:", str(api.calls))
+        self.assertEqual(api.multipart_calls[-1][0], "sendRichMessage")
+        self.assertNotIn("Фото:", str(api.multipart_calls))
 
     async def test_total_media_failure_never_sends_raw_urls_as_text(self) -> None:
         api = BrokenTelegramAPI()
@@ -101,7 +119,7 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
             await api.send_draft(123, draft)
 
         self.assertNotIn("sendMessage", [method for method, _ in api.calls])
-        self.assertNotIn("Фото:", str(api.calls))
+        self.assertFalse(api.multipart_calls)
 
 
 if __name__ == "__main__":

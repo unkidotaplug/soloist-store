@@ -15,6 +15,7 @@ from .database import Database
 from .http import HttpError, request
 from .models import Draft
 from .pipeline import ProductPipeline, ScanResult
+from .posts import render_rich_post
 from .product_composite import ProductCompositeError, compose_product_photo
 from .sources.taobao_browser import TaobaoBrowserSource
 from .sources.telegram_channel import parse_channel_html
@@ -100,6 +101,20 @@ class TelegramAPI:
     def _file_ids(result: Any) -> list[str]:
         messages = result if isinstance(result, list) else [result]
         file_ids: list[str] = []
+
+        def collect_rich_photos(blocks: Any) -> None:
+            if not isinstance(blocks, list):
+                return
+            for block in blocks:
+                if not isinstance(block, dict):
+                    continue
+                photo = block.get("photo")
+                if isinstance(photo, list) and photo and isinstance(photo[-1], dict):
+                    file_id = str(photo[-1].get("file_id") or "")
+                    if file_id:
+                        file_ids.append(file_id)
+                collect_rich_photos(block.get("blocks"))
+
         for message in messages:
             if not isinstance(message, dict):
                 continue
@@ -108,6 +123,9 @@ class TelegramAPI:
                 file_id = str(photos[-1].get("file_id") or "")
                 if file_id:
                     file_ids.append(file_id)
+            rich_message = message.get("rich_message") or {}
+            if isinstance(rich_message, dict):
+                collect_rich_photos(rich_message.get("blocks"))
         return file_ids
 
     async def _send_media_references(self, chat_id: int, draft: Draft, media: list[str]) -> Any:
@@ -147,8 +165,17 @@ class TelegramAPI:
     async def send_draft(self, chat_id: int, draft: Draft) -> list[str]:
         media = draft.media[:10]
         if not media:
-            await self.send_message(chat_id, draft.post_html)
-            return []
+            rich_message = render_rich_post(draft.title, draft.post_html, [])
+            result = await self.call(
+                "sendRichMessage", {"chat_id": chat_id, "rich_message": rich_message}
+            )
+            return self._file_ids(result)
+        if all(not reference.startswith(("http://", "https://")) for reference in media):
+            rich_message = render_rich_post(draft.title, draft.post_html, media)
+            result = await self.call(
+                "sendRichMessage", {"chat_id": chat_id, "rich_message": rich_message}
+            )
+            return self._file_ids(result)
         try:
             files = await self._composite_media(media)
         except (HttpError, TelegramAPIError, ProductCompositeError) as exc:
@@ -156,7 +183,33 @@ class TelegramAPI:
             if not refreshed:
                 raise TelegramAPIError(f"Product photo composition failed: {exc}") from exc
             files = await self._composite_media(refreshed)
-        return await self._upload_composite(chat_id, draft, files)
+        return await self._upload_rich_message(chat_id, draft, files)
+
+    async def _upload_rich_message(
+        self, chat_id: int, draft: Draft, files: list[tuple[str, str, str, bytes]]
+    ) -> list[str]:
+        attachment_ids = [field for field, _, _, _ in files]
+        rich_message = render_rich_post(draft.title, draft.post_html, attachment_ids)
+        for item, (field, _, _, _) in zip(rich_message.get("media", []), files, strict=True):
+            media = item["media"]
+            if isinstance(media, dict):
+                media["media"] = f"attach://{field}"
+        result = await self.call_multipart(
+            "sendRichMessage",
+            {"chat_id": chat_id, "rich_message": rich_message},
+            files,
+        )
+        return self._file_ids(result)
+
+    async def send_existing_rich_draft(self, chat_id: int, draft: Draft) -> list[str]:
+        """Resend already-composited Telegram file IDs in the native rich layout."""
+        if not draft.media or any(item.startswith(("http://", "https://")) for item in draft.media):
+            raise TelegramAPIError("This command requires previously uploaded Telegram media IDs")
+        rich_message = render_rich_post(draft.title, draft.post_html, draft.media[:10])
+        result = await self.call(
+            "sendRichMessage", {"chat_id": chat_id, "rich_message": rich_message}
+        )
+        return self._file_ids(result)
 
     async def _composite_media(self, media: list[str]) -> list[tuple[str, str, str, bytes]]:
         if not self.product_background_path.is_file():
