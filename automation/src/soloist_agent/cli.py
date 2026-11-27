@@ -140,7 +140,11 @@ def main() -> None:
             if not draft:
                 raise SystemExit("Draft not found")
             file_ids = asyncio.run(
-                TelegramAPI(settings.telegram_bot_token).send_existing_rich_draft(args.chat_id, draft)
+                TelegramAPI(
+                    settings.telegram_bot_token,
+                    settings.product_background_path,
+                    database.get_meta("business_connection_id"),
+                ).send_existing_rich_draft(args.chat_id, draft)
             )
             print(json.dumps({"sent": True, "rich_photo_count": len(file_ids)}, ensure_ascii=False))
             return

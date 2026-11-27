@@ -66,3 +66,4 @@ class Draft:
     media: list[str]
     price: PriceResult
     status: str = "pending"
+    media_composited: bool = False

@@ -7,7 +7,7 @@ from soloist_agent.telegram_bot import TelegramAPI, TelegramAPIError
 
 class RecordingTelegramAPI(TelegramAPI):
     def __init__(self) -> None:
-        super().__init__("test-token")
+        super().__init__("test-token", business_connection_id="test-business-connection")
         self.calls: list[tuple[str, dict]] = []
         self.multipart_calls: list[tuple[str, dict, list]] = []
 
@@ -55,7 +55,33 @@ class BrokenTelegramAPI(RecordingTelegramAPI):
         raise ProductCompositeError("broken media")
 
 
+class LegacyTelegramAPI(RecordingTelegramAPI):
+    def __init__(self) -> None:
+        super().__init__()
+        self.business_connection_id = None
+
+
 class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_without_business_connection_keeps_legacy_bot_delivery(self) -> None:
+        api = LegacyTelegramAPI()
+        draft = Draft(
+            id=5,
+            source="telegram",
+            external_id="ikarushop:5001",
+            source_url="https://t.me/ikarushop/5001",
+            title="Кофта Undercover",
+            post_html="<b>Кофта Undercover</b>",
+            media=["already-composited-file-id"],
+            price=PriceResult(4490, 7990, 44, 0, 0, 4990, 4490),
+            media_composited=True,
+        )
+
+        await api.send_draft(123, draft)
+
+        self.assertEqual(api.calls[0][0], "sendPhoto")
+        self.assertEqual(api.calls[0][1]["photo"], "already-composited-file-id")
+        self.assertFalse(api.multipart_calls)
+
     async def test_send_draft_has_no_internal_breakdown_or_number(self) -> None:
         api = RecordingTelegramAPI()
         draft = Draft(

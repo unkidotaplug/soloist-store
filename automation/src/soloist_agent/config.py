@@ -93,6 +93,7 @@ class Settings:
     telegram_bot_token: str = ""
     telegram_admin_id: int = 0
     telegram_recipient_ids: list[int] = field(default_factory=list)
+    telegram_business_owner_id: int = 0
     telegram_source_channel: str = "destiny_place"
     telegram_source_channels: list[str] = field(
         default_factory=lambda: ["destiny_place"]
@@ -216,6 +217,7 @@ class Settings:
             telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
             telegram_admin_id=admin_id,
             telegram_recipient_ids=recipient_ids,
+            telegram_business_owner_id=_int("TELEGRAM_BUSINESS_OWNER_ID", 0),
             telegram_source_channel=source_channels[0],
             telegram_source_channels=source_channels,
             scan_interval_minutes=_int("SCAN_INTERVAL_MINUTES", 1),

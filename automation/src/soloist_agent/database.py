@@ -26,12 +26,17 @@ CREATE TABLE IF NOT EXISTS drafts (
     title TEXT NOT NULL,
     post_html TEXT NOT NULL,
     media_json TEXT NOT NULL,
+    media_composited INTEGER NOT NULL DEFAULT 0,
     price_json TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',
     delivered_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status, id DESC);
+CREATE TABLE IF NOT EXISTS agent_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
@@ -41,9 +46,29 @@ class Database:
         self.connection = sqlite3.connect(path)
         self.connection.row_factory = sqlite3.Row
         self.connection.executescript(SCHEMA)
+        columns = {row["name"] for row in self.connection.execute("PRAGMA table_info(drafts)")}
+        if "media_composited" not in columns:
+            self.connection.execute(
+                "ALTER TABLE drafts ADD COLUMN media_composited INTEGER NOT NULL DEFAULT 0"
+            )
 
     def close(self) -> None:
         self.connection.close()
+
+    def get_meta(self, key: str) -> str | None:
+        row = self.connection.execute("SELECT value FROM agent_meta WHERE key=?", (key,)).fetchone()
+        return str(row["value"]) if row else None
+
+    def set_meta(self, key: str, value: str | None) -> None:
+        with self.connection:
+            if value is None:
+                self.connection.execute("DELETE FROM agent_meta WHERE key=?", (key,))
+            else:
+                self.connection.execute(
+                    "INSERT INTO agent_meta(key, value) VALUES(?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (key, value),
+                )
 
     def seen(self, candidate: ProductCandidate) -> bool:
         row = self.connection.execute(
@@ -143,13 +168,13 @@ class Database:
                 (draft_id,),
             )
 
-    def update_media(self, draft_id: int, media: list[str]) -> None:
+    def update_media(self, draft_id: int, media: list[str], composited: bool = True) -> None:
         if not media:
             return
         with self.connection:
             self.connection.execute(
-                "UPDATE drafts SET media_json=? WHERE id=?",
-                (json.dumps(media, ensure_ascii=False), draft_id),
+                "UPDATE drafts SET media_json=?, media_composited=? WHERE id=?",
+                (json.dumps(media, ensure_ascii=False), int(composited), draft_id),
             )
 
     def counts(self) -> dict[str, int]:
@@ -173,4 +198,5 @@ class Database:
             media=json.loads(row["media_json"]),
             price=price,
             status=str(row["status"]),
+            media_composited=bool(row["media_composited"]),
         )

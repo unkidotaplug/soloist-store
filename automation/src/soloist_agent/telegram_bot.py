@@ -26,9 +26,21 @@ class TelegramAPIError(RuntimeError):
 
 
 class TelegramAPI:
-    def __init__(self, token: str, product_background_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        token: str,
+        product_background_path: Path | None = None,
+        business_connection_id: str | None = None,
+    ) -> None:
         self.base_url = f"https://api.telegram.org/bot{token}"
         self.product_background_path = product_background_path or Path(__file__).resolve().parents[2] / "assets" / "soloist-background.jpg"
+        self.business_connection_id = business_connection_id
+
+    def _rich_payload(self, chat_id: int, rich_message: dict[str, object]) -> dict[str, Any]:
+        payload: dict[str, Any] = {"chat_id": chat_id, "rich_message": rich_message}
+        if self.business_connection_id:
+            payload["business_connection_id"] = self.business_connection_id
+        return payload
 
     async def call(self, method: str, payload: dict[str, Any] | None = None) -> Any:
         body = payload or {}
@@ -166,15 +178,16 @@ class TelegramAPI:
         media = draft.media[:10]
         if not media:
             rich_message = render_rich_post(draft.title, draft.post_html, [])
-            result = await self.call(
-                "sendRichMessage", {"chat_id": chat_id, "rich_message": rich_message}
-            )
-            return self._file_ids(result)
-        if all(not reference.startswith(("http://", "https://")) for reference in media):
+            if self.business_connection_id:
+                result = await self.call("sendRichMessage", self._rich_payload(chat_id, rich_message))
+                return self._file_ids(result)
+            await self.send_message(chat_id, draft.post_html)
+            return []
+        if draft.media_composited:
+            if not self.business_connection_id:
+                return self._file_ids(await self._send_media_references(chat_id, draft, media))
             rich_message = render_rich_post(draft.title, draft.post_html, media)
-            result = await self.call(
-                "sendRichMessage", {"chat_id": chat_id, "rich_message": rich_message}
-            )
+            result = await self.call("sendRichMessage", self._rich_payload(chat_id, rich_message))
             return self._file_ids(result)
         try:
             files = await self._composite_media(media)
@@ -183,7 +196,9 @@ class TelegramAPI:
             if not refreshed:
                 raise TelegramAPIError(f"Product photo composition failed: {exc}") from exc
             files = await self._composite_media(refreshed)
-        return await self._upload_rich_message(chat_id, draft, files)
+        if self.business_connection_id:
+            return await self._upload_rich_message(chat_id, draft, files)
+        return await self._upload_composite(chat_id, draft, files)
 
     async def _upload_rich_message(
         self, chat_id: int, draft: Draft, files: list[tuple[str, str, str, bytes]]
@@ -196,20 +211,16 @@ class TelegramAPI:
                 media["media"] = f"attach://{field}"
         result = await self.call_multipart(
             "sendRichMessage",
-            {"chat_id": chat_id, "rich_message": rich_message},
+            self._rich_payload(chat_id, rich_message),
             files,
         )
         return self._file_ids(result)
 
     async def send_existing_rich_draft(self, chat_id: int, draft: Draft) -> list[str]:
-        """Resend already-composited Telegram file IDs in the native rich layout."""
-        if not draft.media or any(item.startswith(("http://", "https://")) for item in draft.media):
-            raise TelegramAPIError("This command requires previously uploaded Telegram media IDs")
-        rich_message = render_rich_post(draft.title, draft.post_html, draft.media[:10])
-        result = await self.call(
-            "sendRichMessage", {"chat_id": chat_id, "rich_message": rich_message}
-        )
-        return self._file_ids(result)
+        """Resend a draft, compositing its source photos first if needed."""
+        if not self.business_connection_id:
+            raise TelegramAPIError("Telegram Business connection is not active")
+        return await self.send_draft(chat_id, draft)
 
     async def _composite_media(self, media: list[str]) -> list[tuple[str, str, str, bytes]]:
         if not self.product_background_path.is_file():
@@ -299,7 +310,11 @@ class SoloistBot:
         self.taobao_login_task: asyncio.Task[None] | None = None
 
     async def run(self) -> None:
-        api = TelegramAPI(self.settings.telegram_bot_token, self.settings.product_background_path)
+        api = TelegramAPI(
+            self.settings.telegram_bot_token,
+            self.settings.product_background_path,
+            self.database.get_meta("business_connection_id"),
+        )
         scheduler = asyncio.create_task(self._scheduler(api))
         try:
             await self._poll(api)
@@ -316,7 +331,7 @@ class SoloistBot:
                     {
                         "offset": self.offset,
                         "timeout": 25,
-                        "allowed_updates": ["message", "callback_query"],
+                        "allowed_updates": ["message", "callback_query", "business_connection"],
                     },
                 )
                 for update in updates:
@@ -333,7 +348,18 @@ class SoloistBot:
                 await self._scan_and_deliver(api, notify=False)
 
     async def _handle_update(self, api: TelegramAPI, update: dict[str, Any]) -> None:
-        if "message" in update:
+        if "business_connection" in update:
+            connection = update["business_connection"]
+            owner_id = int(connection.get("user", {}).get("id", 0))
+            if owner_id == self.settings.telegram_business_owner_id:
+                connection_id = str(connection.get("id") or "") if connection.get("is_enabled") else ""
+                self.database.set_meta("business_connection_id", connection_id or None)
+                api.business_connection_id = connection_id or None
+                print(
+                    f"Telegram Business connection {'enabled' if connection_id else 'disabled'} for owner {owner_id}",
+                    flush=True,
+                )
+        elif "message" in update:
             await self._handle_message(api, update["message"])
         elif "callback_query" in update:
             await self._handle_callback(api, update["callback_query"])
