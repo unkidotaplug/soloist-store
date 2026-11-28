@@ -103,8 +103,9 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
         method, fields, _ = api.multipart_calls[0]
         self.assertEqual(method, "sendRichMessage")
         article_html = fields["rich_message"]["html"]
-        self.assertIn("<h1>Худи PALY HOLLYWOOD</h1>", article_html)
-        self.assertLess(article_html.index("<img src=\"tg://photo"), article_html.index("<h1>Худи PALY HOLLYWOOD</h1>"))
+        self.assertIn("<h1><b>Худи PALY HOLLYWOOD</b></h1>", article_html)
+        self.assertLess(article_html.index("<img src=\"tg://photo"), article_html.index("<h1><b>Худи PALY HOLLYWOOD"))
+        self.assertIn("<h3>Цена: 4490₽ <s>8990₽</s></h3>", article_html)
         self.assertIn("<details>", article_html)
         self.assertNotIn("Черновик", str(api.calls))
         self.assertNotIn("#42", str(api.calls))

@@ -18,7 +18,7 @@ def render_rich_post(
         r"Цена:\s*<b>(.*?)</b>\s*<s>(.*?)</s>", post_html, re.IGNORECASE | re.DOTALL
     )
     price = (
-        f"Цена: <b>{price_match.group(1)}</b> <s>{price_match.group(2)}</s>"
+        f"Цена: {price_match.group(1)} <s>{price_match.group(2)}</s>"
         if price_match
         else ""
     )
@@ -35,9 +35,14 @@ def render_rich_post(
             tail = tail[:match.start()] + tail[match.end():]
             break
     paragraphs = [part.strip() for part in re.split(r"\n\s*\n", tail) if part.strip()]
-    tail_html = "".join(
-        f"<p>{part.replace(chr(10), '<br/>')}</p>" for part in paragraphs
-    )
+    tail_parts = [f"<p>{part.replace(chr(10), '<br/>')}</p>" for part in paragraphs]
+    if (
+        len(paragraphs) >= 2
+        and "УСЛОВИЯ ЗАКАЗА" in paragraphs[-2]
+        and paragraphs[-1].lstrip().startswith("#")
+    ):
+        tail_parts.insert(-1, "<br/>")
+    tail_html = "".join(tail_parts)
 
     media: list[dict[str, object]] = []
     media_tags: list[str] = []
@@ -52,17 +57,16 @@ def render_rich_post(
     else:
         media_html = "".join(media_tags)
 
-    text_blocks = [f"<h1>{title}</h1>", f"<p>Размеры: {sizes}</p>"]
+    text_blocks = [f"<h1><b>{title}</b></h1>", f"<p>Размеры: {sizes}</p>"]
     if price:
-        # Match the requested emphasis: all three primary lines use heading 1.
-        text_blocks.append(f"<h1>{price}</h1>")
+        text_blocks.append(f"<h3>{price}</h3>")
     if details:
         text_blocks.append(
             "<details><summary>ПОДРОБНАЯ ИНФОРМАЦИЯ ℹ️</summary>"
             f"<blockquote>{details}</blockquote></details>"
         )
     if manager_html:
-        text_blocks.append(f"<h1>{manager_html}</h1>")
+        text_blocks.append(f"<h1><b>{manager_html}</b></h1>")
     if tail_html:
         text_blocks.append(tail_html)
     # Let Telegram's article block layout provide the spacing. Explicit <br/>
