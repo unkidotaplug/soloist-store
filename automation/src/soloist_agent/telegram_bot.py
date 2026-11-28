@@ -15,7 +15,6 @@ from .database import Database
 from .http import HttpError, request
 from .models import Draft
 from .pipeline import ProductPipeline, ScanResult
-from .posts import render_rich_post
 from .product_composite import ProductCompositeError, compose_product_photo
 from .sources.taobao_browser import TaobaoBrowserSource
 from .sources.telegram_channel import parse_channel_html
@@ -30,17 +29,9 @@ class TelegramAPI:
         self,
         token: str,
         product_background_path: Path | None = None,
-        business_connection_id: str | None = None,
     ) -> None:
         self.base_url = f"https://api.telegram.org/bot{token}"
         self.product_background_path = product_background_path or Path(__file__).resolve().parents[2] / "assets" / "soloist-background.jpg"
-        self.business_connection_id = business_connection_id
-
-    def _rich_payload(self, chat_id: int, rich_message: dict[str, object]) -> dict[str, Any]:
-        payload: dict[str, Any] = {"chat_id": chat_id, "rich_message": rich_message}
-        if self.business_connection_id:
-            payload["business_connection_id"] = self.business_connection_id
-        return payload
 
     async def call(self, method: str, payload: dict[str, Any] | None = None) -> Any:
         body = payload or {}
@@ -114,19 +105,6 @@ class TelegramAPI:
         messages = result if isinstance(result, list) else [result]
         file_ids: list[str] = []
 
-        def collect_rich_photos(blocks: Any) -> None:
-            if not isinstance(blocks, list):
-                return
-            for block in blocks:
-                if not isinstance(block, dict):
-                    continue
-                photo = block.get("photo")
-                if isinstance(photo, list) and photo and isinstance(photo[-1], dict):
-                    file_id = str(photo[-1].get("file_id") or "")
-                    if file_id:
-                        file_ids.append(file_id)
-                collect_rich_photos(block.get("blocks"))
-
         for message in messages:
             if not isinstance(message, dict):
                 continue
@@ -135,25 +113,38 @@ class TelegramAPI:
                 file_id = str(photos[-1].get("file_id") or "")
                 if file_id:
                     file_ids.append(file_id)
-            rich_message = message.get("rich_message") or {}
-            if isinstance(rich_message, dict):
-                collect_rich_photos(rich_message.get("blocks"))
+            video = message.get("video") or {}
+            if isinstance(video, dict) and video.get("file_id"):
+                file_ids.append(str(video["file_id"]))
         return file_ids
 
+    async def _file_url(self, reference: str) -> tuple[str, str]:
+        file_info = await self.call("getFile", {"file_id": reference})
+        file_path = str(file_info.get("file_path") or "")
+        if not file_path:
+            raise TelegramAPIError("Telegram did not return a media path")
+        token = self.base_url.rsplit("/bot", 1)[1]
+        return f"https://api.telegram.org/file/bot{token}/{file_path}", file_path
+
     async def _send_media_references(self, chat_id: int, draft: Draft, media: list[str]) -> Any:
-        if len(media) == 1:
-            return await self.call(
-                "sendPhoto",
-                {
-                    "chat_id": chat_id,
-                    "photo": media[0],
-                    "caption": draft.post_html,
-                    "parse_mode": "HTML",
-                },
-            )
+        typed: list[tuple[str, str]] = []
+        for reference in media:
+            if reference.startswith(("http://", "https://")):
+                response = await request(reference, timeout=45)
+                content_type = response.headers.get("content-type", "image/jpeg").split(";", 1)[0]
+                media_type = "video" if content_type.startswith("video/") else "photo"
+            else:
+                _, file_path = await self._file_url(reference)
+                media_type = "video" if Path(file_path).suffix.lower() in {".mp4", ".mov", ".m4v", ".webm"} else "photo"
+            typed.append((reference, media_type))
+        if len(typed) == 1:
+            reference, media_type = typed[0]
+            method = "sendVideo" if media_type == "video" else "sendPhoto"
+            field = "video" if media_type == "video" else "photo"
+            return await self.call(method, {"chat_id": chat_id, field: reference, "caption": draft.post_html, "parse_mode": "HTML"})
         album = []
-        for index, reference in enumerate(media):
-            item: dict[str, Any] = {"type": "photo", "media": reference}
+        for index, (reference, media_type) in enumerate(typed):
+            item: dict[str, Any] = {"type": media_type, "media": reference}
             if index == 0:
                 item.update({"caption": draft.post_html, "parse_mode": "HTML"})
             album.append(item)
@@ -177,18 +168,10 @@ class TelegramAPI:
     async def send_draft(self, chat_id: int, draft: Draft) -> list[str]:
         media = draft.media[:10]
         if not media:
-            rich_message = render_rich_post(draft.title, draft.post_html, [])
-            if self.business_connection_id:
-                result = await self.call("sendRichMessage", self._rich_payload(chat_id, rich_message))
-                return self._file_ids(result)
             await self.send_message(chat_id, draft.post_html)
             return []
         if draft.media_composited:
-            if not self.business_connection_id:
-                return self._file_ids(await self._send_media_references(chat_id, draft, media))
-            rich_message = render_rich_post(draft.title, draft.post_html, media)
-            result = await self.call("sendRichMessage", self._rich_payload(chat_id, rich_message))
-            return self._file_ids(result)
+            return self._file_ids(await self._send_media_references(chat_id, draft, media))
         try:
             files = await self._composite_media(media)
         except (HttpError, TelegramAPIError, ProductCompositeError) as exc:
@@ -196,31 +179,7 @@ class TelegramAPI:
             if not refreshed:
                 raise TelegramAPIError(f"Product photo composition failed: {exc}") from exc
             files = await self._composite_media(refreshed)
-        if self.business_connection_id:
-            return await self._upload_rich_message(chat_id, draft, files)
         return await self._upload_composite(chat_id, draft, files)
-
-    async def _upload_rich_message(
-        self, chat_id: int, draft: Draft, files: list[tuple[str, str, str, bytes]]
-    ) -> list[str]:
-        attachment_ids = [field for field, _, _, _ in files]
-        rich_message = render_rich_post(draft.title, draft.post_html, attachment_ids)
-        for item, (field, _, _, _) in zip(rich_message.get("media", []), files, strict=True):
-            media = item["media"]
-            if isinstance(media, dict):
-                media["media"] = f"attach://{field}"
-        result = await self.call_multipart(
-            "sendRichMessage",
-            self._rich_payload(chat_id, rich_message),
-            files,
-        )
-        return self._file_ids(result)
-
-    async def send_existing_rich_draft(self, chat_id: int, draft: Draft) -> list[str]:
-        """Resend a draft, compositing its source photos first if needed."""
-        if not self.business_connection_id:
-            raise TelegramAPIError("Telegram Business connection is not active")
-        return await self.send_draft(chat_id, draft)
 
     async def _composite_media(self, media: list[str]) -> list[tuple[str, str, str, bytes]]:
         if not self.product_background_path.is_file():
@@ -230,13 +189,17 @@ class TelegramAPI:
             if reference.startswith(("http://", "https://")):
                 response = await request(reference, timeout=45)
                 source_bytes = response.body
+                content_type = response.headers.get("content-type", "image/jpeg").split(";", 1)[0]
+                source_name = Path(reference.split("?", 1)[0]).name or f"media{index}"
             else:
-                file_info = await self.call("getFile", {"file_id": reference})
-                file_path = str(file_info.get("file_path") or "")
-                if not file_path:
-                    raise TelegramAPIError("Telegram did not return a photo path")
-                response = await request(f"{self.base_url.rsplit('/bot', 1)[0]}/file/bot{self.base_url.rsplit('/bot', 1)[1]}/{file_path}", timeout=45)
+                file_url, file_path = await self._file_url(reference)
+                response = await request(file_url, timeout=45)
                 source_bytes = response.body
+                source_name = Path(file_path).name
+                content_type = response.headers.get("content-type", mimetypes.guess_type(source_name)[0] or "image/jpeg").split(";", 1)[0]
+            if content_type.startswith("video/") or mimetypes.guess_type(source_name)[0] and mimetypes.guess_type(source_name)[0].startswith("video/"):
+                files.append((f"video{index}", source_name, content_type, source_bytes))
+                continue
             composite = await asyncio.to_thread(compose_product_photo, source_bytes, self.product_background_path)
             files.append((f"photo{index}", f"photo{index}.jpg", "image/jpeg", composite))
         if not files:
@@ -245,16 +208,19 @@ class TelegramAPI:
 
     async def _upload_composite(self, chat_id: int, draft: Draft, files: list[tuple[str, str, str, bytes]]) -> list[str]:
         if len(files) == 1:
-            field = files[0][0]
+            field, filename, content_type, _ = files[0]
+            video = content_type.startswith("video/") or (mimetypes.guess_type(filename)[0] or "").startswith("video/")
+            method, media_field = ("sendVideo", "video") if video else ("sendPhoto", "photo")
             result = await self.call_multipart(
-                "sendPhoto",
-                {"chat_id": chat_id, "photo": f"attach://{field}", "caption": draft.post_html, "parse_mode": "HTML"},
+                method,
+                {"chat_id": chat_id, media_field: f"attach://{field}", "caption": draft.post_html, "parse_mode": "HTML"},
                 files,
             )
         else:
             album = []
-            for index, (field, _, _, _) in enumerate(files):
-                item = {"type": "photo", "media": f"attach://{field}"}
+            for index, (field, filename, content_type, _) in enumerate(files):
+                video = content_type.startswith("video/") or (mimetypes.guess_type(filename)[0] or "").startswith("video/")
+                item = {"type": "video" if video else "photo", "media": f"attach://{field}"}
                 if index == 0:
                     item.update({"caption": draft.post_html, "parse_mode": "HTML"})
                 album.append(item)
@@ -313,7 +279,6 @@ class SoloistBot:
         api = TelegramAPI(
             self.settings.telegram_bot_token,
             self.settings.product_background_path,
-            self.database.get_meta("business_connection_id"),
         )
         scheduler = asyncio.create_task(self._scheduler(api))
         try:
@@ -331,7 +296,7 @@ class SoloistBot:
                     {
                         "offset": self.offset,
                         "timeout": 25,
-                        "allowed_updates": ["message", "callback_query", "business_connection"],
+                        "allowed_updates": ["message", "callback_query"],
                     },
                 )
                 for update in updates:
@@ -348,18 +313,7 @@ class SoloistBot:
                 await self._scan_and_deliver(api, notify=False)
 
     async def _handle_update(self, api: TelegramAPI, update: dict[str, Any]) -> None:
-        if "business_connection" in update:
-            connection = update["business_connection"]
-            owner_id = int(connection.get("user", {}).get("id", 0))
-            if owner_id == self.settings.telegram_business_owner_id:
-                connection_id = str(connection.get("id") or "") if connection.get("is_enabled") else ""
-                self.database.set_meta("business_connection_id", connection_id or None)
-                api.business_connection_id = connection_id or None
-                print(
-                    f"Telegram Business connection {'enabled' if connection_id else 'disabled'} for owner {owner_id}",
-                    flush=True,
-                )
-        elif "message" in update:
+        if "message" in update:
             await self._handle_message(api, update["message"])
         elif "callback_query" in update:
             await self._handle_callback(api, update["callback_query"])

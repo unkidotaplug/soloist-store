@@ -7,26 +7,19 @@ from soloist_agent.telegram_bot import TelegramAPI, TelegramAPIError
 
 class RecordingTelegramAPI(TelegramAPI):
     def __init__(self) -> None:
-        super().__init__("test-token", business_connection_id="test-business-connection")
+        super().__init__("test-token")
         self.calls: list[tuple[str, dict]] = []
         self.multipart_calls: list[tuple[str, dict, list]] = []
 
     async def call(self, method: str, payload: dict | None = None):
         self.calls.append((method, payload or {}))
+        if method == "getFile":
+            return {"file_path": "photos/file.jpg"}
         return {"message_id": 1}
 
     async def call_multipart(self, method: str, fields: dict, files: list):
         self.multipart_calls.append((method, fields, files))
-        return {
-            "message_id": 1,
-            "rich_message": {
-                "blocks": [
-                    {"type": "collage", "blocks": [
-                        {"type": "photo", "photo": [{"file_id": "small"}, {"file_id": "permanent-file-id"}]}
-                    ]}
-                ]
-            },
-        }
+        return [{"message_id": 1, "photo": [{"file_id": "small"}, {"file_id": "permanent-file-id"}]}]
 
     async def _composite_media(self, media: list[str]) -> list[tuple[str, str, str, bytes]]:
         return [(f"photo{index}", f"photo{index}.jpg", "image/jpeg", b"composite") for index, _ in enumerate(media)]
@@ -55,15 +48,13 @@ class BrokenTelegramAPI(RecordingTelegramAPI):
         raise ProductCompositeError("broken media")
 
 
-class LegacyTelegramAPI(RecordingTelegramAPI):
-    def __init__(self) -> None:
-        super().__init__()
-        self.business_connection_id = None
+async def async_video_media(_media: list[str]) -> list[tuple[str, str, str, bytes]]:
+    return [("video0", "item.mp4", "video/mp4", b"original-video-bytes")]
 
 
 class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
-    async def test_without_business_connection_keeps_legacy_bot_delivery(self) -> None:
-        api = LegacyTelegramAPI()
+    async def test_composited_media_is_sent_as_regular_bot_photo(self) -> None:
+        api = RecordingTelegramAPI()
         draft = Draft(
             id=5,
             source="telegram",
@@ -78,11 +69,12 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
         await api.send_draft(123, draft)
 
-        self.assertEqual(api.calls[0][0], "sendPhoto")
-        self.assertEqual(api.calls[0][1]["photo"], "already-composited-file-id")
+        send_call = next((payload for method, payload in api.calls if method == "sendPhoto"), None)
+        self.assertIsNotNone(send_call)
+        self.assertEqual(send_call["photo"], "already-composited-file-id")
         self.assertFalse(api.multipart_calls)
 
-    async def test_send_draft_has_no_internal_breakdown_or_number(self) -> None:
+    async def test_source_photo_is_composited_and_sent_as_regular_photo_caption(self) -> None:
         api = RecordingTelegramAPI()
         draft = Draft(
             id=42,
@@ -102,12 +94,34 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
         await api.send_draft(123, draft)
 
-        self.assertEqual([method for method, _, _ in api.multipart_calls], ["sendRichMessage"])
-        rich_message = api.multipart_calls[0][1]["rich_message"]
-        self.assertIn("<h1>Худи PALY HOLLYWOOD</h1>", rich_message["html"])
-        self.assertIn("<details>", rich_message["html"])
+        method, fields, _ = api.multipart_calls[0]
+        self.assertEqual(method, "sendPhoto")
+        self.assertEqual(fields["caption"], draft.post_html)
+        self.assertEqual(fields["parse_mode"], "HTML")
         self.assertNotIn("Черновик", str(api.calls))
         self.assertNotIn("#42", str(api.calls))
+
+    async def test_video_is_uploaded_unchanged_with_caption_as_regular_video(self) -> None:
+        api = RecordingTelegramAPI()
+        api._composite_media = async_video_media
+        draft = Draft(
+            id=12,
+            source="telegram",
+            external_id="ikarushop:5020",
+            source_url="https://t.me/ikarushop/5020",
+            title="Видео товара",
+            post_html="Текст с эмодзи ✅ и <a href=\"https://t.me/example\">ссылкой</a>",
+            media=["https://cdn.example/item.mp4"],
+            price=PriceResult(4490, 8990, 50, 0, 0, 0, 0),
+        )
+
+        await api.send_draft(123, draft)
+
+        method, fields, files = api.multipart_calls[0]
+        self.assertEqual(method, "sendVideo")
+        self.assertIn("video", fields)
+        self.assertEqual(fields["caption"], draft.post_html)
+        self.assertEqual(files[0][3], b"original-video-bytes")
 
     async def test_expired_urls_are_refreshed_and_file_ids_are_returned(self) -> None:
         api = RefreshingTelegramAPI()
@@ -125,7 +139,7 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
         file_ids = await api.send_draft(123, draft)
 
         self.assertEqual(file_ids, ["permanent-file-id"])
-        self.assertEqual(api.multipart_calls[-1][0], "sendRichMessage")
+        self.assertEqual(api.multipart_calls[-1][0], "sendMediaGroup")
         self.assertNotIn("Фото:", str(api.multipart_calls))
 
     async def test_total_media_failure_never_sends_raw_urls_as_text(self) -> None:

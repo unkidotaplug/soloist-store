@@ -94,8 +94,12 @@ class _ChannelParser(HTMLParser):
                 match = STYLE_URL_RE.search(style)
                 if match:
                     self.current.media.append(html.unescape(match.group(1)))
-            if tag == "video" and attrs.get("poster"):
-                self.current.media.append(html.unescape(attrs["poster"]))
+            if tag == "video":
+                video_url = attrs.get("src") or attrs.get("data-src")
+                if video_url:
+                    self.current.media.append(html.unescape(video_url))
+                elif attrs.get("poster"):
+                    self.current.media.append(html.unescape(attrs["poster"]))
             if "tgme_widget_message_date" in classes and attrs.get("href"):
                 self.current.source_url = attrs["href"]
             if tag == "br" and self.text_depth:
