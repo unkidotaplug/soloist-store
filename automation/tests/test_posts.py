@@ -26,12 +26,13 @@ class PostTests(unittest.TestCase):
         self.assertIn("<details><summary>ПОДРОБНАЯ ИНФОРМАЦИЯ ℹ️</summary>", html)
         self.assertIn("<h1>По заказу писать <a href=\"https://t.me/USERSOLOIST\">MANAGER</a></h1>", html)
         self.assertLess(html.index("<h1>Худи PROTOCOL INDEX</h1>"), html.index("Размеры: S-XXL"))
-        self.assertIn("<h3>Цена: <b>4790₽</b> <s>9490₽</s></h3>", html)
-        self.assertLess(html.index("Размеры: S-XXL"), html.index("<h3>Цена:"))
+        self.assertIn("<h1>Цена: <b>4790₽</b> <s>9490₽</s></h1>", html)
+        self.assertLess(html.index("Размеры: S-XXL"), html.index("<h1>Цена:"))
         self.assertLess(html.index("ПОДРОБНАЯ ИНФОРМАЦИЯ"), html.index("По заказу писать"))
         self.assertNotIn("<br/>", html)
         self.assertIn("Размеры: S-XXL", html)
         self.assertIn("УСЛОВИЯ ЗАКАЗА", html)
+        self.assertRegex(html, r"<p>.*УСЛОВИЯ ЗАКАЗА.*</p><p>#Худи #PROTOCOLINDEX</p>$")
         self.assertEqual(len(rich["media"]), 2)
 
     def test_article_post_can_embed_original_video(self) -> None:

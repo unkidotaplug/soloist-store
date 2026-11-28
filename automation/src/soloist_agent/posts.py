@@ -54,7 +54,8 @@ def render_rich_post(
 
     text_blocks = [f"<h1>{title}</h1>", f"<p>Размеры: {sizes}</p>"]
     if price:
-        text_blocks.append(f"<h3>{price}</h3>")
+        # Match the requested emphasis: all three primary lines use heading 1.
+        text_blocks.append(f"<h1>{price}</h1>")
     if details:
         text_blocks.append(
             "<details><summary>ПОДРОБНАЯ ИНФОРМАЦИЯ ℹ️</summary>"
