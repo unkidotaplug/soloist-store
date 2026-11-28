@@ -59,7 +59,7 @@ def render_rich_post(
 
     text_blocks = [f"<h1><b>{title}</b></h1>", f"<p>Размеры: {sizes}</p>"]
     if price:
-        text_blocks.append(f"<h3>{price}</h3>")
+        text_blocks.append(f"<h2>{price}</h2>")
     if details:
         text_blocks.append(
             "<details><summary>ПОДРОБНАЯ ИНФОРМАЦИЯ ℹ️</summary>"
