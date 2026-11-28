@@ -7,7 +7,7 @@ from soloist_agent.posts import render_post, render_rich_post
 
 
 class PostTests(unittest.TestCase):
-    def test_article_post_has_native_heading_collage_and_expandable_info(self) -> None:
+    def test_article_post_has_native_headings_slideshow_and_expandable_info(self) -> None:
         post = (
             "<b>Худи PROTOCOL INDEX</b>\n\nРазмеры: S-XXL\n\n"
             "Цена: <b>4790₽</b> <s>9490₽</s>\n\n"
@@ -19,16 +19,18 @@ class PostTests(unittest.TestCase):
             "Худи PROTOCOL INDEX", post, [("attach://photo0", "photo"), ("attach://photo1", "photo")]
         )
         html = rich["html"]
-        self.assertIn("<tg-collage>", html)
+        self.assertIn("<tg-slideshow>", html)
+        self.assertNotIn("<tg-collage>", html)
         self.assertIn("<h1>Худи PROTOCOL INDEX</h1>", html)
-        self.assertLess(html.index("<tg-collage>"), html.index("<h1>Худи PROTOCOL INDEX</h1>"))
+        self.assertLess(html.index("<tg-slideshow>"), html.index("<h1>Худи PROTOCOL INDEX</h1>"))
         self.assertIn("<details><summary>ПОДРОБНАЯ ИНФОРМАЦИЯ ℹ️</summary>", html)
         self.assertIn("<h1>По заказу писать <a href=\"https://t.me/USERSOLOIST\">MANAGER</a></h1>", html)
         self.assertLess(html.index("<h1>Худи PROTOCOL INDEX</h1>"), html.index("Размеры: S-XXL"))
-        self.assertLess(html.index("Размеры: S-XXL"), html.index("Цена: <b>4790₽</b>"))
+        self.assertIn("<h3>Цена: <b>4790₽</b> <s>9490₽</s></h3>", html)
+        self.assertLess(html.index("Размеры: S-XXL"), html.index("<h3>Цена:"))
         self.assertLess(html.index("ПОДРОБНАЯ ИНФОРМАЦИЯ"), html.index("По заказу писать"))
+        self.assertNotIn("<br/>", html)
         self.assertIn("Размеры: S-XXL", html)
-        self.assertIn("Цена: <b>4790₽</b> <s>9490₽</s>", html)
         self.assertIn("УСЛОВИЯ ЗАКАЗА", html)
         self.assertEqual(len(rich["media"]), 2)
 

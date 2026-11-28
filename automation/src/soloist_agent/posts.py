@@ -47,13 +47,14 @@ def render_rich_post(
         tag = "video" if media_type == "video" else "img"
         media_tags.append(f'<{tag} src="tg://{media_type}?id={media_id}"/>')
     if len(media_tags) > 1:
-        media_html = f"<tg-collage>{''.join(media_tags)}</tg-collage>"
+        # A slideshow is Telegram's native swipeable, one-image-at-a-time gallery.
+        media_html = f"<tg-slideshow>{''.join(media_tags)}</tg-slideshow>"
     else:
         media_html = "".join(media_tags)
 
     text_blocks = [f"<h1>{title}</h1>", f"<p>Размеры: {sizes}</p>"]
     if price:
-        text_blocks.append(f"<p>{price}</p>")
+        text_blocks.append(f"<h3>{price}</h3>")
     if details:
         text_blocks.append(
             "<details><summary>ПОДРОБНАЯ ИНФОРМАЦИЯ ℹ️</summary>"
@@ -63,15 +64,9 @@ def render_rich_post(
         text_blocks.append(f"<h1>{manager_html}</h1>")
     if tail_html:
         text_blocks.append(tail_html)
-    # The media is immediately followed by the title. A single explicit break
-    # between the sizing/price/detail sections preserves the airy reference
-    # without adding large blank bands around the details and footer.
-    html = media_html
-    for index, block in enumerate(text_blocks):
-        if index:
-            previous = text_blocks[index - 1]
-            html += "" if previous.startswith("<details>") or previous.startswith("<h1>По заказу") else "<br/>"
-        html += block
+    # Let Telegram's article block layout provide the spacing. Explicit <br/>
+    # between block elements creates oversized blank gaps in the native client.
+    html = media_html + "".join(text_blocks)
     result: dict[str, object] = {"html": html}
     if media:
         result["media"] = media
