@@ -35,7 +35,7 @@ def render_rich_post(
             tail = tail[:match.start()] + tail[match.end():]
             break
     paragraphs = [part.strip() for part in re.split(r"\n\s*\n", tail) if part.strip()]
-    tail_html = "<br/><br/>".join(
+    tail_html = "<br/>".join(
         f"<p>{part.replace(chr(10), '<br/>')}</p>" for part in paragraphs
     )
 
@@ -68,7 +68,7 @@ def render_rich_post(
     blocks.append(tail_html)
     # Telegram paragraphs alone render tightly packed in article messages, so
     # explicit HTML line breaks preserve the airy spacing in the reference post.
-    html = blocks[0] + "<br/><br/>" + "<br/><br/>".join(blocks[1:]) if blocks else ""
+    html = blocks[0] + "<br/>" + "<br/>".join(blocks[1:]) if blocks else ""
     result: dict[str, object] = {"html": html}
     if media:
         result["media"] = media
