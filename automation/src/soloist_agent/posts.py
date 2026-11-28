@@ -7,6 +7,57 @@ from .models import NormalizedProduct, PriceResult
 from .pricing import normalize_hashtag
 
 
+def render_rich_post(
+    draft_title: str, post_html: str, media_refs: list[tuple[str, str]]
+) -> dict[str, object]:
+    """Build Telegram's native Article/RichMessage HTML and attached media map."""
+    title = escape(draft_title)
+    size_match = re.search(r"Размеры:\s*(.+?)\s*(?:\n|<br\s*/?>)", post_html, re.IGNORECASE)
+    sizes = escape(size_match.group(1).strip()) if size_match else "Уточняйте у менеджера"
+    price_match = re.search(
+        r"Цена:\s*<b>(.*?)</b>\s*<s>(.*?)</s>", post_html, re.IGNORECASE | re.DOTALL
+    )
+    price = (
+        f"Цена: <b>{price_match.group(1)}</b> <s>{price_match.group(2)}</s>"
+        if price_match
+        else ""
+    )
+    quote_match = re.search(r"<blockquote>(.*?)</blockquote>", post_html, re.IGNORECASE | re.DOTALL)
+    details = quote_match.group(1).strip() if quote_match else ""
+    tail = post_html[quote_match.end():].strip() if quote_match else ""
+    paragraphs = [part.strip() for part in re.split(r"\n\s*\n", tail) if part.strip()]
+    tail_html = "".join(f"<p>{part.replace(chr(10), '<br/>')}</p>" for part in paragraphs)
+
+    media: list[dict[str, object]] = []
+    media_tags: list[str] = []
+    for index, (reference, media_type) in enumerate(media_refs[:10]):
+        media_id = f"product_media_{index}"
+        media.append({"id": media_id, "media": {"type": media_type, "media": reference}})
+        tag = "video" if media_type == "video" else "img"
+        media_tags.append(f'<{tag} src="tg://{media_type}?id={media_id}"/>')
+    if len(media_tags) > 1:
+        media_html = f"<tg-collage>{''.join(media_tags)}</tg-collage>"
+    else:
+        media_html = "".join(media_tags)
+
+    blocks = [f"<h1>{title}</h1>"]
+    if media_html:
+        blocks.append(media_html)
+    blocks.append(f"<p>Размеры: {sizes}</p>")
+    if price:
+        blocks.append(f"<p>{price}</p>")
+    if details:
+        blocks.append(
+            "<details><summary>ПОДРОБНАЯ ИНФОРМАЦИЯ ℹ️</summary>"
+            f"<blockquote>{details}</blockquote></details>"
+        )
+    blocks.append(tail_html)
+    result: dict[str, object] = {"html": "".join(blocks)}
+    if media:
+        result["media"] = media
+    return result
+
+
 CATEGORY_LABELS = {
     "tshirt": "Футболка",
     "longsleeve": "Лонгслив",

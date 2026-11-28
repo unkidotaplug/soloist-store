@@ -3,10 +3,34 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from soloist_agent.models import NormalizedProduct, PriceResult
-from soloist_agent.posts import render_post
+from soloist_agent.posts import render_post, render_rich_post
 
 
 class PostTests(unittest.TestCase):
+    def test_article_post_has_native_heading_collage_and_expandable_info(self) -> None:
+        post = (
+            "<b>Худи PROTOCOL INDEX</b>\n\nРазмеры: S-XXL\n\n"
+            "Цена: <b>4790₽</b> <s>9490₽</s>\n\n"
+            "<blockquote>Условия и подробности.</blockquote>\n\n"
+            '<b><a href="https://t.me/soloist_store/392">УСЛОВИЯ ЗАКАЗА</a></b>\n\n#Худи #PROTOCOLINDEX'
+        )
+        rich = render_rich_post(
+            "Худи PROTOCOL INDEX", post, [("attach://photo0", "photo"), ("attach://photo1", "photo")]
+        )
+        html = rich["html"]
+        self.assertIn("<h1>Худи PROTOCOL INDEX</h1>", html)
+        self.assertIn("<tg-collage>", html)
+        self.assertIn("<details><summary>ПОДРОБНАЯ ИНФОРМАЦИЯ ℹ️</summary>", html)
+        self.assertIn("Размеры: S-XXL", html)
+        self.assertIn("Цена: <b>4790₽</b> <s>9490₽</s>", html)
+        self.assertIn("УСЛОВИЯ ЗАКАЗА", html)
+        self.assertEqual(len(rich["media"]), 2)
+
+    def test_article_post_can_embed_original_video(self) -> None:
+        rich = render_rich_post("Видео", "Видео", [("attach://video0", "video")])
+        self.assertIn('<video src="tg://video?id=product_media_0"/>', rich["html"])
+        self.assertEqual(rich["media"][0]["media"]["type"], "video")
+
     def test_post_uses_store_template_and_telegram_html(self) -> None:
         product = NormalizedProduct(
             accepted=True,

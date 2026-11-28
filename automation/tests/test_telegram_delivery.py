@@ -19,7 +19,12 @@ class RecordingTelegramAPI(TelegramAPI):
 
     async def call_multipart(self, method: str, fields: dict, files: list):
         self.multipart_calls.append((method, fields, files))
-        return [{"message_id": 1, "photo": [{"file_id": "small"}, {"file_id": "permanent-file-id"}]}]
+        return {
+            "message_id": 1,
+            "rich_message": {"blocks": [{"type": "collage", "blocks": [
+                {"type": "photo", "photo": [{"file_id": "small"}, {"file_id": "permanent-file-id"}]}
+            ]}]},
+        }
 
     async def _composite_media(self, media: list[str]) -> list[tuple[str, str, str, bytes]]:
         return [(f"photo{index}", f"photo{index}.jpg", "image/jpeg", b"composite") for index, _ in enumerate(media)]
@@ -53,7 +58,7 @@ async def async_video_media(_media: list[str]) -> list[tuple[str, str, str, byte
 
 
 class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
-    async def test_composited_media_is_sent_as_regular_bot_photo(self) -> None:
+    async def test_composited_media_is_sent_as_native_article_without_business_mode(self) -> None:
         api = RecordingTelegramAPI()
         draft = Draft(
             id=5,
@@ -69,12 +74,13 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
         await api.send_draft(123, draft)
 
-        send_call = next((payload for method, payload in api.calls if method == "sendPhoto"), None)
+        send_call = next((payload for method, payload in api.calls if method == "sendRichMessage"), None)
         self.assertIsNotNone(send_call)
-        self.assertEqual(send_call["photo"], "already-composited-file-id")
+        self.assertIn("tg://photo?id=product_media_0", send_call["rich_message"]["html"])
+        self.assertFalse(any("business_connection_id" in payload for _, payload in api.calls))
         self.assertFalse(api.multipart_calls)
 
-    async def test_source_photo_is_composited_and_sent_as_regular_photo_caption(self) -> None:
+    async def test_source_photo_is_composited_and_sent_as_native_article(self) -> None:
         api = RecordingTelegramAPI()
         draft = Draft(
             id=42,
@@ -95,13 +101,13 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
         await api.send_draft(123, draft)
 
         method, fields, _ = api.multipart_calls[0]
-        self.assertEqual(method, "sendPhoto")
-        self.assertEqual(fields["caption"], draft.post_html)
-        self.assertEqual(fields["parse_mode"], "HTML")
+        self.assertEqual(method, "sendRichMessage")
+        self.assertIn("<h1>Худи PALY HOLLYWOOD</h1>", fields["rich_message"]["html"])
+        self.assertIn("<details>", fields["rich_message"]["html"])
         self.assertNotIn("Черновик", str(api.calls))
         self.assertNotIn("#42", str(api.calls))
 
-    async def test_video_is_uploaded_unchanged_with_caption_as_regular_video(self) -> None:
+    async def test_video_is_uploaded_unchanged_inside_native_article(self) -> None:
         api = RecordingTelegramAPI()
         api._composite_media = async_video_media
         draft = Draft(
@@ -118,9 +124,8 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
         await api.send_draft(123, draft)
 
         method, fields, files = api.multipart_calls[0]
-        self.assertEqual(method, "sendVideo")
-        self.assertIn("video", fields)
-        self.assertEqual(fields["caption"], draft.post_html)
+        self.assertEqual(method, "sendRichMessage")
+        self.assertIn('<video src="tg://video?id=product_media_0"/>', fields["rich_message"]["html"])
         self.assertEqual(files[0][3], b"original-video-bytes")
 
     async def test_expired_urls_are_refreshed_and_file_ids_are_returned(self) -> None:
@@ -139,7 +144,7 @@ class TelegramDeliveryTests(unittest.IsolatedAsyncioTestCase):
         file_ids = await api.send_draft(123, draft)
 
         self.assertEqual(file_ids, ["permanent-file-id"])
-        self.assertEqual(api.multipart_calls[-1][0], "sendMediaGroup")
+        self.assertEqual(api.multipart_calls[-1][0], "sendRichMessage")
         self.assertNotIn("Фото:", str(api.multipart_calls))
 
     async def test_total_media_failure_never_sends_raw_urls_as_text(self) -> None:
