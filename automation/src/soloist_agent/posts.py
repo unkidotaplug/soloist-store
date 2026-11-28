@@ -25,8 +25,19 @@ def render_rich_post(
     quote_match = re.search(r"<blockquote>(.*?)</blockquote>", post_html, re.IGNORECASE | re.DOTALL)
     details = quote_match.group(1).strip() if quote_match else ""
     tail = post_html[quote_match.end():].strip() if quote_match else ""
+    if details:
+        details = details.replace("\r\n", "\n").replace("\n\n", "<br/><br/>").replace("\n", "<br/>")
+
+    manager_html = ""
+    for match in re.finditer(r"<b>.*?</b>", tail, re.IGNORECASE | re.DOTALL):
+        if "По заказу писать" in match.group(0):
+            manager_html = re.sub(r"</?b>", "", match.group(0), flags=re.IGNORECASE).strip()
+            tail = tail[:match.start()] + tail[match.end():]
+            break
     paragraphs = [part.strip() for part in re.split(r"\n\s*\n", tail) if part.strip()]
-    tail_html = "".join(f"<p>{part.replace(chr(10), '<br/>')}</p>" for part in paragraphs)
+    tail_html = "<br/><br/>".join(
+        f"<p>{part.replace(chr(10), '<br/>')}</p>" for part in paragraphs
+    )
 
     media: list[dict[str, object]] = []
     media_tags: list[str] = []
@@ -40,9 +51,10 @@ def render_rich_post(
     else:
         media_html = "".join(media_tags)
 
-    blocks = [f"<h1>{title}</h1>"]
+    blocks = []
     if media_html:
         blocks.append(media_html)
+    blocks.append(f"<h1>{title}</h1>")
     blocks.append(f"<p>Размеры: {sizes}</p>")
     if price:
         blocks.append(f"<p>{price}</p>")
@@ -51,8 +63,13 @@ def render_rich_post(
             "<details><summary>ПОДРОБНАЯ ИНФОРМАЦИЯ ℹ️</summary>"
             f"<blockquote>{details}</blockquote></details>"
         )
+    if manager_html:
+        blocks.append(f"<h1>{manager_html}</h1>")
     blocks.append(tail_html)
-    result: dict[str, object] = {"html": "".join(blocks)}
+    # Telegram paragraphs alone render tightly packed in article messages, so
+    # explicit HTML line breaks preserve the airy spacing in the reference post.
+    html = blocks[0] + "<br/><br/>" + "<br/><br/>".join(blocks[1:]) if blocks else ""
+    result: dict[str, object] = {"html": html}
     if media:
         result["media"] = media
     return result

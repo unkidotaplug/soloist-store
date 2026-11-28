@@ -12,15 +12,21 @@ class PostTests(unittest.TestCase):
             "<b>Худи PROTOCOL INDEX</b>\n\nРазмеры: S-XXL\n\n"
             "Цена: <b>4790₽</b> <s>9490₽</s>\n\n"
             "<blockquote>Условия и подробности.</blockquote>\n\n"
-            '<b><a href="https://t.me/soloist_store/392">УСЛОВИЯ ЗАКАЗА</a></b>\n\n#Худи #PROTOCOLINDEX'
+            '<b><a href="https://t.me/soloist_store/392">УСЛОВИЯ ЗАКАЗА</a></b>\n\n'
+            '<b>По заказу писать <a href="https://t.me/USERSOLOIST">MANAGER</a></b>\n\n#Худи #PROTOCOLINDEX'
         )
         rich = render_rich_post(
             "Худи PROTOCOL INDEX", post, [("attach://photo0", "photo"), ("attach://photo1", "photo")]
         )
         html = rich["html"]
-        self.assertIn("<h1>Худи PROTOCOL INDEX</h1>", html)
         self.assertIn("<tg-collage>", html)
+        self.assertIn("<h1>Худи PROTOCOL INDEX</h1>", html)
+        self.assertLess(html.index("<tg-collage>"), html.index("<h1>Худи PROTOCOL INDEX</h1>"))
         self.assertIn("<details><summary>ПОДРОБНАЯ ИНФОРМАЦИЯ ℹ️</summary>", html)
+        self.assertIn("<h1>По заказу писать <a href=\"https://t.me/USERSOLOIST\">MANAGER</a></h1>", html)
+        self.assertLess(html.index("<h1>Худи PROTOCOL INDEX</h1>"), html.index("Размеры: S-XXL"))
+        self.assertLess(html.index("Размеры: S-XXL"), html.index("Цена: <b>4790₽</b>"))
+        self.assertLess(html.index("ПОДРОБНАЯ ИНФОРМАЦИЯ"), html.index("По заказу писать"))
         self.assertIn("Размеры: S-XXL", html)
         self.assertIn("Цена: <b>4790₽</b> <s>9490₽</s>", html)
         self.assertIn("УСЛОВИЯ ЗАКАЗА", html)
