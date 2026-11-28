@@ -35,7 +35,7 @@ def render_rich_post(
             tail = tail[:match.start()] + tail[match.end():]
             break
     paragraphs = [part.strip() for part in re.split(r"\n\s*\n", tail) if part.strip()]
-    tail_html = "<br/>".join(
+    tail_html = "".join(
         f"<p>{part.replace(chr(10), '<br/>')}</p>" for part in paragraphs
     )
 
@@ -51,24 +51,27 @@ def render_rich_post(
     else:
         media_html = "".join(media_tags)
 
-    blocks = []
-    if media_html:
-        blocks.append(media_html)
-    blocks.append(f"<h1>{title}</h1>")
-    blocks.append(f"<p>Размеры: {sizes}</p>")
+    text_blocks = [f"<h1>{title}</h1>", f"<p>Размеры: {sizes}</p>"]
     if price:
-        blocks.append(f"<p>{price}</p>")
+        text_blocks.append(f"<p>{price}</p>")
     if details:
-        blocks.append(
+        text_blocks.append(
             "<details><summary>ПОДРОБНАЯ ИНФОРМАЦИЯ ℹ️</summary>"
             f"<blockquote>{details}</blockquote></details>"
         )
     if manager_html:
-        blocks.append(f"<h1>{manager_html}</h1>")
-    blocks.append(tail_html)
-    # Telegram paragraphs alone render tightly packed in article messages, so
-    # explicit HTML line breaks preserve the airy spacing in the reference post.
-    html = blocks[0] + "<br/>" + "<br/>".join(blocks[1:]) if blocks else ""
+        text_blocks.append(f"<h1>{manager_html}</h1>")
+    if tail_html:
+        text_blocks.append(tail_html)
+    # The media is immediately followed by the title. A single explicit break
+    # between the sizing/price/detail sections preserves the airy reference
+    # without adding large blank bands around the details and footer.
+    html = media_html
+    for index, block in enumerate(text_blocks):
+        if index:
+            previous = text_blocks[index - 1]
+            html += "" if previous.startswith("<details>") or previous.startswith("<h1>По заказу") else "<br/>"
+        html += block
     result: dict[str, object] = {"html": html}
     if media:
         result["media"] = media
