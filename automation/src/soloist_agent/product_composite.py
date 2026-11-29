@@ -13,12 +13,12 @@ class ProductCompositeError(RuntimeError):
 
 @lru_cache(maxsize=1)
 def _segmentation_session():
-    """Reuse the higher-detail general segmentation model across a post."""
+    """Reuse the lightweight segmentation model across a post."""
     try:
         from rembg import new_session
     except ImportError as exc:  # pragma: no cover - dependency is installed in production
         raise ProductCompositeError("rembg is not installed") from exc
-    return new_session("birefnet-general-lite")
+    return new_session("u2netp")
 
 
 def _mask_is_reliable(alpha: Image.Image) -> bool:
@@ -82,9 +82,9 @@ def compose_product_photo(source_bytes: bytes, background_path: Path) -> bytes:
         raise ProductCompositeError("rembg is not installed") from exc
 
     try:
-        # BiRefNet general-lite better separates product silhouettes from textured
-        # studio backdrops than the former tiny U2Net model. Keep soft alpha edges
-        # and decontaminate colors to avoid gray/white halos around dark items.
+        # Use the lightweight model to stay within the VPS memory limit. A
+        # conservative reliability check below prevents obviously bad masks from
+        # cropping the garment; those photos are kept intact in a branded frame.
         cutout_bytes = remove(
             source_bytes,
             session=_segmentation_session(),

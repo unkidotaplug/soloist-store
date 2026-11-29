@@ -36,7 +36,7 @@ class ProductCompositeTests(unittest.TestCase):
 
         self.assertEqual(new_session.call_count, 1)
         self.assertEqual(remove.call_count, 2)
-        self.assertEqual(new_session.call_args.args, ("birefnet-general-lite",))
+        self.assertEqual(new_session.call_args.args, ("u2netp",))
         for call in remove.call_args_list:
             self.assertIs(call.kwargs["session"], session)
             self.assertTrue(call.kwargs["post_process_mask"])
